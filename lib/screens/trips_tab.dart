@@ -6,6 +6,7 @@ import '../models/models.dart';
 import '../services/db.dart';
 import '../widgets/common.dart';
 import 'book_ride_screen.dart';
+import 'main_shell.dart';
 
 class TripsTab extends StatelessWidget {
   const TripsTab({super.key});
@@ -19,6 +20,12 @@ class TripsTab extends StatelessWidget {
         child: StreamBuilder<List<TripModel>>(
           stream: Db.trips(uid),
           builder: (context, snap) {
+            final ongoing = (snap.data ?? []).where((t) =>
+                t.status == TripStatus.searching ||
+                t.status == TripStatus.found ||
+                t.status == TripStatus.onTheWay ||
+                t.status == TripStatus.inProgress ||
+                t.status == TripStatus.arriving).toList();
             final all = (snap.data ?? [])
                 .where((t) => t.status == TripStatus.completed)
                 .toList()
@@ -29,6 +36,46 @@ class TripsTab extends StatelessWidget {
               children: [
                 Text('Your trips', style: ts(30, w: FontWeight.w800, ls: -.5, c: AppColors.tripsTextDark)),
                 const SizedBox(height: 18),
+                if (ongoing.isNotEmpty) ...[
+                  InkWell(
+                    onTap: () => AppNav.tab.value = 0,
+                    borderRadius: BorderRadius.circular(16),
+                    child: Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: AppColors.greenSoft,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: AppColors.green, width: 1.5),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.directions_car_rounded, color: AppColors.green, size: 28),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  ongoing.first.status == TripStatus.inProgress
+                                      ? 'Ongoing ride in progress'
+                                      : 'Driver on the way (PIN: ${ongoing.first.pin})',
+                                  style: ts(15, w: FontWeight.bold, c: AppColors.ink),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Tap to view live ride & map',
+                                  style: ts(12.5, c: AppColors.grey),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(Icons.arrow_forward_ios_rounded, color: AppColors.green, size: 16),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                ],
                 if (snap.connectionState == ConnectionState.waiting)
                   const Padding(
                       padding: EdgeInsets.only(top: 60),

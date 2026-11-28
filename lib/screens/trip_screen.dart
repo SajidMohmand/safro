@@ -110,12 +110,8 @@ class _TripScreenState extends State<TripScreen> with SingleTickerProviderStateM
     if (t == null || _left || _sosOpen || !mounted) return;
     if (t.status != TripStatus.completed && t.status != TripStatus.cancelled) return;
     _left = true;
-    final route = ModalRoute.of(context);
-    Navigator.of(context).popUntil((r) => r == route || r.isFirst);
     if (t.status == TripStatus.completed) {
-      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => RatingScreen(trip: t)));
-    } else {
-      Navigator.of(context).popUntil((r) => r.isFirst);
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => RatingScreen(trip: t)));
     }
   }
 
@@ -178,9 +174,14 @@ class _TripScreenState extends State<TripScreen> with SingleTickerProviderStateM
   Future<void> _triggerSos(TripModel t) async {
     HapticFeedback.heavyImpact();
     final ref = Db.newSosRef();
-    final pos = _driverPos() ?? t.pickup.latLng; // she is in the car
-    // Alert reaches the support console. With no data connection the write
-    // cannot finish in time, so we fall back to SMS (brief S9).
+    final pos = _driverPos() ?? t.pickup.latLng;
+    final contacts = await Db.contactsOnce(Db.uid);
+    final sosMsg = 'EMERGENCY: I need help! I triggered an SOS alert on my Safro ride. '
+        'Driver: ${t.driver?.name ?? "Driver"} (${t.driver?.plate ?? ""}). '
+        'Pickup: ${t.pickup.name}, Drop: ${t.drop.name}. '
+        'Location: https://maps.google.com/?q=${pos.latitude},${pos.longitude} '
+        'Live tracking: https://safro.app/t/${t.id}';
+
     ref.set({
       'passengerId': Db.uid,
       'tripId': t.id,
@@ -190,14 +191,30 @@ class _TripScreenState extends State<TripScreen> with SingleTickerProviderStateM
       'driverName': t.driver?.name,
       'plate': t.driver?.plate,
       'followers': t.followers,
+      'followerContacts': t.followerContacts,
       'createdAt': FieldValue.serverTimestamp(),
     }).timeout(const Duration(seconds: 4)).catchError((Object _) => _smsFallback(t, pos));
     Db.updateTrip(t.id, {'sosActive': true}).catchError((Object _) {});
 
+    // Try sending SMS alert to the first available trusted contact
+    try {
+      for (final c in contacts) {
+        if (c.phone.isNotEmpty) {
+          final clean = c.phone.replaceAll(RegExp(r'[\s\-]'), '');
+          launchUrl(Uri.parse('sms:$clean?body=${Uri.encodeComponent(sosMsg)}'), mode: LaunchMode.externalApplication);
+          break;
+        }
+      }
+    } catch (_) {}
+
     _sosOpen = true;
     final cancelled = await Navigator.of(context).push<bool>(MaterialPageRoute(
       fullscreenDialog: true,
-      builder: (_) => SosScreen(alertId: ref.id, followers: t.followers.join(' and ')),
+      builder: (_) => SosScreen(
+        alertId: ref.id,
+        followers: t.followers.join(' and '),
+        contacts: contacts,
+      ),
     ));
     _sosOpen = false;
     if (!mounted) return;
@@ -436,42 +453,87 @@ class _TripScreenState extends State<TripScreen> with SingleTickerProviderStateM
       const SizedBox(height: 14),
       AppCard(
         padding: const EdgeInsets.all(14),
-        child: Row(children: [
-          Avatar(
-            d.name,
-            size: 56,
-            bg: const Color(0xFFEFE9F4),
-            fg: const Color(0xFF271937),
-            border: AppColors.green,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(d.name, style: ts(17, w: FontWeight.w700)),
-              Text('${d.rating} • ${d.trips} trips', style: ts(12.5, c: AppColors.grey)),
-              const SizedBox(height: 5),
-              const Pill('Verified today', icon: Icons.verified_rounded, size: 11.5),
-            ]),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: const Color(0xFFEFE9F4),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              mainAxisSize: MainAxisSize.min,
+        child: Column(
+          children: [
+            Row(
               children: [
-                Text(
-                  d.plate.replaceAll('-', ' - '),
-                  style: ts(15.5, w: FontWeight.w800, c: const Color(0xFF271937)),
+                Avatar(
+                  d.name,
+                  size: 48,
+                  bg: const Color(0xFFEFE9F4),
+                  fg: const Color(0xFF271937),
+                  border: AppColors.green,
                 ),
-                Text(d.car, style: ts(12.5, c: AppColors.grey)),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(d.name, style: ts(16.5, w: FontWeight.w700)),
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          const Icon(Icons.star_rounded, size: 16, color: Color(0xFFFFB800)),
+                          const SizedBox(width: 3),
+                          Text('${d.rating}', style: ts(13, w: FontWeight.w700)),
+                          Text(' • ${d.trips} trips', style: ts(12.5, c: AppColors.grey)),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: AppColors.greenSoft,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.verified_rounded, size: 14, color: AppColors.green),
+                      const SizedBox(width: 4),
+                      Text('Verified today', style: ts(11.5, w: FontWeight.w700, c: AppColors.green)),
+                    ],
+                  ),
+                ),
               ],
             ),
-          ),
-        ]),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF7F4FA),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: AppColors.line),
+                    ),
+                    child: Text(
+                      d.plate.replaceAll('-', ' - '),
+                      style: ts(14, w: FontWeight.w900, c: const Color(0xFF271937)),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      d.car,
+                      style: ts(13.5, w: FontWeight.w600, c: const Color(0xFF271937)),
+                      textAlign: TextAlign.right,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
       const SizedBox(height: 12),
       AppCard(
@@ -511,10 +573,7 @@ class _TripScreenState extends State<TripScreen> with SingleTickerProviderStateM
         const SizedBox(width: 10),
         _action(Icons.chat_bubble_outline_rounded, 'Chat', () => _openChat(t.id)),
         const SizedBox(width: 10),
-        _action(Icons.ios_share_rounded, 'Share', () {
-          Share.share('I am riding with Safro. Driver ${d.name}, ${d.plate} (${d.car}). '
-              'Follow my trip: https://safro.app/t/${t.id}');
-        }),
+        _action(Icons.ios_share_rounded, 'Share', () => _openShareSheet(t, d)),
       ]),
       const SizedBox(height: 14),
       PrimaryButton(
@@ -524,6 +583,135 @@ class _TripScreenState extends State<TripScreen> with SingleTickerProviderStateM
         onPressed: () => _pinAction(t),
       ),
     ];
+  }
+
+  void _openShareSheet(TripModel t, DriverInfo? d) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => FutureBuilder<List<Contact>>(
+        future: Db.contactsOnce(Db.uid),
+        builder: (ctx, snap) {
+          final contacts = snap.data ?? [];
+          final pos = _driverPos() ?? t.pickup.latLng;
+          final driverText = d != null ? 'Driver: ${d.name} (${d.plate}, ${d.car})' : 'Driver assigned';
+          final trackUrl = 'https://safro.app/t/${t.id}';
+          final gmapsUrl = 'https://maps.google.com/?q=${pos.latitude},${pos.longitude}';
+          final shareMessage = 'I am taking a safe ride with Safro!\n'
+              '$driverText\n'
+              'Destination: ${t.drop.name}\n'
+              'Live Tracking: $trackUrl\n'
+              'Current Location: $gmapsUrl';
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SheetHandle(),
+                  Text('Share trip with family', style: ts(20, w: FontWeight.w800, c: AppColors.ink)),
+                  const SizedBox(height: 4),
+                  Text('Send your live location & driver details directly to contacts.', style: ts(13, c: AppColors.grey)),
+                  const SizedBox(height: 14),
+
+                  // Trip Summary Card
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.creamBg,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.line),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.shield_outlined, color: AppColors.green, size: 28),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(driverText, style: ts(14, w: FontWeight.bold, c: AppColors.ink)),
+                              const SizedBox(height: 2),
+                              Text('To: ${t.drop.name}', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(12.5, c: AppColors.grey)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  if (contacts.isNotEmpty) ...[
+                    Text('Trusted Contacts', style: ts(14, w: FontWeight.w700, c: AppColors.grey)),
+                    const SizedBox(height: 8),
+                    for (final c in contacts) ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.line),
+                        ),
+                        child: Row(
+                          children: [
+                            Avatar(c.name, size: 36, bg: const Color(0xFFE8DCF1), fg: const Color(0xFF2B1E3F)),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(c.name, style: ts(14, w: FontWeight.w700, c: AppColors.ink)),
+                                  if (c.phone.isNotEmpty)
+                                    Text(c.phone, style: ts(12, c: AppColors.grey)),
+                                ],
+                              ),
+                            ),
+                            if (c.phone.isNotEmpty) ...[
+                              IconButton(
+                                icon: const Icon(Icons.message_outlined, color: AppColors.ink, size: 20),
+                                tooltip: 'Share via SMS',
+                                onPressed: () {
+                                  final clean = c.phone.replaceAll(RegExp(r'[\s\-]'), '');
+                                  launchUrl(Uri.parse('sms:$clean?body=${Uri.encodeComponent(shareMessage)}'), mode: LaunchMode.externalApplication);
+                                },
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.chat_bubble_outline, color: AppColors.green, size: 20),
+                                tooltip: 'Share via WhatsApp',
+                                onPressed: () {
+                                  var clean = c.phone.replaceAll(RegExp(r'[\s\+\-\(\)]'), '');
+                                  if (clean.startsWith('0')) clean = '92${clean.substring(1)}';
+                                  launchUrl(Uri.parse('https://wa.me/$clean?text=${Uri.encodeComponent(shareMessage)}'), mode: LaunchMode.externalApplication);
+                                },
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                  ],
+
+                  PrimaryButton(
+                    label: 'Share via any app',
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      Share.share(shareMessage);
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Widget _action(IconData icon, String label, VoidCallback onTap) => Expanded(
@@ -573,6 +761,12 @@ class _TripScreenState extends State<TripScreen> with SingleTickerProviderStateM
         ),
       ),
       const SizedBox(height: 16),
+      Row(children: [
+        _action(Icons.ios_share_rounded, 'Share live trip', () => _openShareSheet(t, d)),
+        const SizedBox(width: 10),
+        _action(Icons.chat_bubble_outline_rounded, 'Chat', () => _openChat(t.id)),
+      ]),
+      const SizedBox(height: 14),
       AppCard(
         padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
         child: Row(children: [
