@@ -10,8 +10,8 @@ import '../services/db.dart';
 import '../services/route_service.dart';
 import '../services/trip_simulator.dart';
 import '../widgets/common.dart';
+import 'main_shell.dart';
 import 'search_place_screen.dart';
-import 'trip_screen.dart';
 
 class BookRideScreen extends StatefulWidget {
   final Place pickup, drop;
@@ -91,10 +91,14 @@ class _BookRideScreenState extends State<BookRideScreen> {
         vehicle: _vehicle,
         fare: _fare(_vehicle),
         followers: _family ? _contacts.map((c) => c.name).toList() : [],
+        followerContacts: _family
+            ? _contacts.map((c) => {'name': c.name, 'phone': c.phone}).toList()
+            : [],
       );
       if (AppConfig.simulateDriver) TripSimulator.start(id);
       if (!mounted) return;
-      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => TripScreen(tripId: id)));
+      AppNav.tab.value = 0;
+      Navigator.of(context).pop();
     } catch (e) {
       if (mounted) {
         setState(() => _booking = false);

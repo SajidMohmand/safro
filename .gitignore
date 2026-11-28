@@ -4,3 +4,5 @@ build/
 .flutter-plugins-dependencies
 android/app/google-services.json
 ios/Runner/GoogleService-Info.plist
+config.bat
+node_modules

@@ -52,6 +52,7 @@ class DriverInfo {
 class Contact {
   final String id, name, phone;
   const Contact(this.id, this.name, this.phone);
+  Map<String, dynamic> toMap() => {'name': name, 'phone': phone};
 }
 
 class UserProfile {
@@ -104,6 +105,7 @@ class TripModel {
   final bool driverArrived, pinEntered, sosActive;
   final double progress;
   final List<String> followers;
+  final List<Map<String, String>> followerContacts;
   final DateTime createdAt;
   final int? rating;
 
@@ -127,6 +129,7 @@ class TripModel {
     required this.sosActive,
     required this.progress,
     required this.followers,
+    this.followerContacts = const [],
     required this.createdAt,
     required this.rating,
   });
@@ -157,6 +160,11 @@ class TripModel {
       sosActive: (m['sosActive'] ?? false) as bool,
       progress: ((m['progress'] ?? 0) as num).toDouble(),
       followers: List<String>.from((m['followers'] ?? <String>[]) as List),
+      followerContacts: (m['followerContacts'] as List?)
+              ?.map((e) => Map<String, String>.from(
+                  (e as Map).map((k, v) => MapEntry(k.toString(), v.toString()))))
+              .toList() ??
+          const [],
       createdAt: (m['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
       rating: (m['rating'] as num?)?.toInt(),
     );

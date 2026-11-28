@@ -64,8 +64,8 @@ class Db {
   static Future<void> _seed(String uid) async {
     final b = _f.batch();
     final c = _f.collection('users').doc(uid).collection('contacts');
-    b.set(c.doc(), {'name': 'Ammi', 'phone': '', 'createdAt': FieldValue.serverTimestamp()});
-    b.set(c.doc(), {'name': 'Sara', 'phone': '', 'createdAt': FieldValue.serverTimestamp()});
+    b.set(c.doc(), {'name': 'Ammi', 'phone': '+923001234567', 'createdAt': FieldValue.serverTimestamp()});
+    b.set(c.doc(), {'name': 'Sara', 'phone': '+923112233211', 'createdAt': FieldValue.serverTimestamp()});
 
     final now = DateTime.now();
     final samples = [
@@ -104,6 +104,18 @@ class Db {
       _f.collection('users').doc(uid).set({'shareEveryTrip': v}, SetOptions(merge: true));
 
   // ---------- contacts ----------
+  static String formatPhone(String raw) {
+    var p = raw.replaceAll(RegExp(r'[\s\-\(\)]'), '');
+    if (p.isEmpty) return '';
+    if (p.startsWith('0')) p = p.substring(1);
+    if (!p.startsWith('+92') && !p.startsWith('92')) {
+      p = '+92$p';
+    } else if (p.startsWith('92')) {
+      p = '+$p';
+    }
+    return p;
+  }
+
   static Stream<List<Contact>> contacts(String uid) => _f
       .collection('users')
       .doc(uid)
@@ -124,7 +136,22 @@ class Db {
       .collection('users')
       .doc(uid)
       .collection('contacts')
-      .add({'name': name, 'phone': phone, 'createdAt': FieldValue.serverTimestamp()});
+      .add({
+        'name': name.trim(),
+        'phone': formatPhone(phone.trim()),
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+  static Future<void> updateContact(String uid, String id, String name, String phone) => _f
+      .collection('users')
+      .doc(uid)
+      .collection('contacts')
+      .doc(id)
+      .set({
+        'name': name.trim(),
+        'phone': formatPhone(phone.trim()),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
 
   static Future<void> removeContact(String uid, String id) =>
       _f.collection('users').doc(uid).collection('contacts').doc(id).delete();
@@ -154,6 +181,25 @@ class Db {
       .snapshots()
       .map((s) => s.docs.map(TripModel.fromDoc).toList());
 
+  static Stream<TripModel?> activeTripStream(String uid) => _f
+      .collection('trips')
+      .where('passengerId', isEqualTo: uid)
+      .snapshots()
+      .map((s) {
+        final activeDocs = s.docs
+            .map(TripModel.fromDoc)
+            .where((t) =>
+                t.status == TripStatus.searching ||
+                t.status == TripStatus.found ||
+                t.status == TripStatus.onTheWay ||
+                t.status == TripStatus.inProgress ||
+                t.status == TripStatus.arriving)
+            .toList();
+        if (activeDocs.isEmpty) return null;
+        activeDocs.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        return activeDocs.first;
+      });
+
   static Stream<TripModel?> tripStream(String id) => _f
       .collection('trips')
       .doc(id)
@@ -171,11 +217,26 @@ class Db {
     required String vehicle,
     required int fare,
     required List<String> followers,
+    List<Map<String, String>> followerContacts = const [],
   }) async {
     final ref = _f.collection('trips').doc();
     final rnd = Random();
+    String passengerName = 'Passenger';
+    String passengerPhone = FirebaseAuth.instance.currentUser?.phoneNumber ?? '';
+    try {
+      final userDoc = await _f.collection('users').doc(uid).get();
+      if (userDoc.exists) {
+        final name = (userDoc.data()?['name'] ?? '').toString();
+        if (name.isNotEmpty) passengerName = name;
+        final phone = (userDoc.data()?['phone'] ?? '').toString();
+        if (phone.isNotEmpty) passengerPhone = phone;
+      }
+    } catch (_) {}
+
     await ref.set({
       'passengerId': uid,
+      'passengerName': passengerName,
+      'passengerPhone': passengerPhone,
       'pickup': pickup.toMap(),
       'drop': drop.toMap(),
       'vehicle': vehicle,
@@ -185,6 +246,7 @@ class Db {
       'pin': (1000 + rnd.nextInt(9000)).toString(),
       'receiptNo': '#SF-${10000 + rnd.nextInt(90000)}',
       'followers': followers,
+      'followerContacts': followerContacts,
       'driverArrived': false,
       'pinEntered': false,
       'sosActive': false,
